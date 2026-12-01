@@ -1,0 +1,535 @@
+openapi: 3.1.0
+info:
+  title: Абзац — транспортный уровень
+  description: |-
+    LLM, вариант 5. Транспортный уровень связывает приложение и агента. POST /send передаёт описание агенту через POST /analyze. Агент возвращает манифест и отдельные сегменты. Сегменты с вероятностью 5 % отбрасываются до Kafka; манифест не отбрасывается. Получатель собирает комментарии каждые 2 секунды по request_id и paragraph_number, проверяет порядок и SHA-256. После трёх циклов без новых частей неполный комментарий превращается в ошибку. Готовые результаты отправляются исходящим POST /receive прикладного сервера; при error=true comment пуст. Эти фоновые операции не являются дополнительными входящими HTTP-методами.
+
+    Служебные страницы: /docs — Swagger UI, /redoc — ReDoc, /openapi.json — данная спецификация. Параметры LOSS_RATE, ASSEMBLY_INTERVAL и IDLE_CYCLES задаются окружением; штатные значения: 0.05, 2, 3.
+  version: 1.0.0
+paths:
+  /send:
+    post:
+      summary: Принять описание и передать агенту
+      operationId: transport_send_post
+      requestBody:
+        required: true
+        description: JSON-объект. Неизвестные поля запрещены.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DescriptionMessage'
+            example:
+              request_id: 958394fa-c574-4914-934b-42c468595034
+              username: Анна
+              send_time: '2026-11-22T12:00:00.000Z'
+              paragraphs_count: 5
+              description: |-
+                Мы разрабатываем сервис обмена книгами между жителями одного района.
+
+                Пользователь размещает книгу и находит интересующее издание поблизости.
+
+                Основная аудитория — студенты и молодые семьи, желающие обмениваться книгами.
+
+                Встречу для передачи книги участники согласуют самостоятельно.
+
+                Успех сервиса оценивается количеством завершённых обменов и отзывами участников.
+      responses:
+        '202':
+          description: Агент подтвердил приём задания. Комментарии поступят позднее.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+              example:
+                status: accepted
+        '502':
+          description: Агент не принял описание
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                detail: Агент не принял описание
+        '422':
+          description: Неверный JSON, типы полей или межполевые ограничения.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+              example:
+                detail:
+                - loc:
+                  - body
+                  - paragraphs_count
+                  msg: Input should be less than or equal to 10
+                  type: less_than_equal
+        '401':
+          description: Межсервисный ключ отсутствует или неверен.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                detail: Межсервисный ключ отсутствует или неверен.
+      security:
+      - InternalKey: []
+      tags:
+      - Описание
+      description: Принимает полное описание и метаданные прикладного уровня. Выполняет POST /analyze агентного
+        уровня с тем же JSON. HTTP 202 возвращается после подтверждения приёма агентом; генерация комментариев продолжается
+        асинхронно. Ошибка доставки или отказ агента, включая его 409/429, отображаются здесь как HTTP 502. Повторный
+        запрос с тем же request_id обрабатывается агентом идемпотентно.
+  /manifest:
+    post:
+      summary: Зарегистрировать манифест комментария
+      operationId: transport_manifest_post
+      requestBody:
+        required: true
+        description: JSON-объект. Неизвестные поля запрещены.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Manifest'
+            examples:
+              success:
+                summary: Комментарий готов к передаче
+                value:
+                  request_id: 958394fa-c574-4914-934b-42c468595034
+                  username: Анна
+                  send_time: '2026-11-22T12:00:00.000Z'
+                  paragraphs_count: 5
+                  paragraph_number: 1
+                  total_segments: 1
+                  sha256: dcccfac2e8b34dfa26fefa4113b65fecb0f96e761ef910f57bfb7bb882fc28f0
+                  error: false
+              generationError:
+                summary: Ошибка генерации
+                value:
+                  request_id: 958394fa-c574-4914-934b-42c468595034
+                  username: Анна
+                  send_time: '2026-11-22T12:00:00.000Z'
+                  paragraphs_count: 5
+                  paragraph_number: 1
+                  total_segments: 0
+                  sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+                  error: true
+      responses:
+        '200':
+          description: Манифест записан в Kafka.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+              example:
+                status: ok
+        '503':
+          description: Kafka недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                detail: Kafka недоступна
+        '422':
+          description: Неверный JSON, типы полей или межполевые ограничения.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+              example:
+                detail:
+                - loc:
+                  - body
+                  - paragraphs_count
+                  msg: Input should be less than or equal to 10
+                  type: less_than_equal
+        '401':
+          description: Межсервисный ключ отсутствует или неверен.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                detail: Межсервисный ключ отсутствует или неверен.
+      security:
+      - InternalKey: []
+      tags:
+      - Сегменты
+      description: 'Передаётся агентом до сегментов для каждого абзаца. Содержит общее число частей и SHA-256 полного
+        текста в UTF-8. Записывается в Kafka без искусственной потери. Позволяет обнаружить потерю всех сегментов.
+        При ошибке LLM: error=true, total_segments=0, sha256 — хеш пустой строки; при успехе error=false и total_segments
+        ≥ 1.'
+  /transfer:
+    post:
+      summary: Принять один сегмент комментария
+      operationId: transport_transfer_post
+      requestBody:
+        required: true
+        description: JSON-объект. Неизвестные поля запрещены.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Segment'
+            example:
+              request_id: 958394fa-c574-4914-934b-42c468595034
+              username: Анна
+              send_time: '2026-11-22T12:00:00.000Z'
+              paragraphs_count: 5
+              paragraph_number: 1
+              segment_number: 1
+              total_segments: 1
+              payload: 'Назначение сервиса понятно. Уточните, как определяется район поиска: это сделает описание
+                условий обмена однозначным.'
+      responses:
+        '200':
+          description: HTTP-подтверждение приёма, в том числе при смоделированной потере.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+              example:
+                status: ok
+        '503':
+          description: Kafka недоступна
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                detail: Kafka недоступна
+        '422':
+          description: Неверный JSON, типы полей или межполевые ограничения.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+              example:
+                detail:
+                - loc:
+                  - body
+                  - paragraphs_count
+                  msg: Input should be less than or equal to 10
+                  type: less_than_equal
+        '401':
+          description: Межсервисный ключ отсутствует или неверен.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                detail: Межсервисный ключ отсутствует или неверен.
+      security:
+      - InternalKey: []
+      tags:
+      - Сегменты
+      description: Отдельный POST-запрос для каждого сегмента. Нумерация начинается с 1; segment_number ≤ total_segments.
+        payload занимает не более 1000 байт UTF-8, символы не разрываются. Ограничение байтов дополнительно проверяется
+        приложением, поскольку maxLength в JSON Schema измеряет символы. С вероятностью LOSS_RATE пакет отбрасывается
+        до очереди, но отправитель всё равно получает HTTP 200 и status=ok; признака dropped в ответе нет. При сохранении
+        пакет записывается в Kafka с ключом request_id:paragraph_number. Дубликаты устраняет сборщик.
+  /health:
+    get:
+      summary: Готовность Kafka producer и consumer
+      operationId: transport_health_get
+      responses:
+        '200':
+          description: Kafka consumer работает, producer видит тему сообщений.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransportHealth'
+              example:
+                status: ok
+                loss_rate: 0.05
+                interval_seconds: 2
+                idle_cycles: 3
+        '503':
+          description: Kafka недоступна либо consumer остановлен/ещё не готов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                detail: Kafka недоступна либо consumer остановлен/ещё не готов.
+      security: []
+      tags:
+      - Состояние
+      description: Проверяет consumer и доступность разделов Kafka. Не проверяет готовность LLM или браузерной сессии.
+components:
+  schemas:
+    DescriptionMessage:
+      properties:
+        request_id:
+          type: string
+          format: uuid
+          title: Request Id
+          description: UUID запроса, одинаковый на трёх уровнях
+        username:
+          type: string
+          maxLength: 40
+          minLength: 1
+          pattern: ^\S(?:[^\r\n]*\S)?$
+          title: Username
+          description: Имя отправителя
+        send_time:
+          type: string
+          format: date-time
+          title: Send Time
+          description: Время отправки исходного описания с часовым поясом
+        paragraphs_count:
+          type: integer
+          maximum: 10.0
+          minimum: 5.0
+          title: Paragraphs Count
+          description: Число абзацев исходного описания
+        description:
+          type: string
+          maxLength: 30000
+          minLength: 1
+          title: Description
+          description: Описание из 5–10 абзацев, разделённых пустой строкой
+      additionalProperties: false
+      type: object
+      required:
+      - request_id
+      - username
+      - send_time
+      - paragraphs_count
+      - description
+      title: DescriptionMessage
+      description: Описание из 5–10 непустых абзацев. Разделитель — пустая строка; CRLF нормализуется в LF. paragraphs_count
+        должен совпадать с фактическим числом абзацев. send_time содержит часовой пояс.
+    ErrorResponse:
+      properties:
+        detail:
+          type: string
+          title: Detail
+          description: Пояснение причины ошибки на русском языке.
+      additionalProperties: false
+      type: object
+      required:
+      - detail
+      title: ErrorResponse
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+          description: Список нарушенных ограничений полей и структуры запроса.
+      type: object
+      title: HTTPValidationError
+      description: Ошибка структуры JSON, типов, ограничений полей или межполевой проверки. detail содержит список
+        ошибок с loc, msg и type.
+    Manifest:
+      properties:
+        request_id:
+          type: string
+          format: uuid
+          title: Request Id
+          description: UUID запроса, одинаковый на трёх уровнях
+        username:
+          type: string
+          maxLength: 40
+          minLength: 1
+          pattern: ^\S(?:[^\r\n]*\S)?$
+          title: Username
+          description: Имя отправителя
+        send_time:
+          type: string
+          format: date-time
+          title: Send Time
+          description: Время отправки исходного описания с часовым поясом
+        paragraphs_count:
+          type: integer
+          maximum: 10.0
+          minimum: 5.0
+          title: Paragraphs Count
+          description: Число абзацев исходного описания
+        paragraph_number:
+          type: integer
+          maximum: 10.0
+          minimum: 1.0
+          title: Paragraph Number
+          description: Номер исходного абзаца
+        total_segments:
+          type: integer
+          maximum: 1000.0
+          minimum: 0.0
+          title: Total Segments
+          description: Число сегментов комментария; 0 при ошибке LLM
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          title: Sha256
+          description: SHA-256 UTF-8 комментария
+        error:
+          type: boolean
+          title: Error
+          description: Ошибка генерации
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - request_id
+      - username
+      - send_time
+      - paragraphs_count
+      - paragraph_number
+      - total_segments
+      - sha256
+      title: Manifest
+      description: Для одного комментария. paragraph_number ≤ paragraphs_count. error=true допускается ровно при
+        total_segments=0; SHA-256 вычисляется по полному комментарию в UTF-8.
+    Segment:
+      properties:
+        request_id:
+          type: string
+          format: uuid
+          title: Request Id
+          description: UUID запроса, одинаковый на трёх уровнях
+        username:
+          type: string
+          maxLength: 40
+          minLength: 1
+          pattern: ^\S(?:[^\r\n]*\S)?$
+          title: Username
+          description: Имя отправителя
+        send_time:
+          type: string
+          format: date-time
+          title: Send Time
+          description: Время отправки исходного описания с часовым поясом
+        paragraphs_count:
+          type: integer
+          maximum: 10.0
+          minimum: 5.0
+          title: Paragraphs Count
+          description: Число абзацев исходного описания
+        paragraph_number:
+          type: integer
+          maximum: 10.0
+          minimum: 1.0
+          title: Paragraph Number
+          description: Номер исходного абзаца
+        segment_number:
+          type: integer
+          maximum: 1000.0
+          minimum: 1.0
+          title: Segment Number
+          description: Номер сегмента
+        total_segments:
+          type: integer
+          maximum: 1000.0
+          minimum: 1.0
+          title: Total Segments
+          description: Всего сегментов комментария
+        payload:
+          type: string
+          maxLength: 1000
+          minLength: 1
+          title: Payload
+          description: Часть комментария, не более 1000 байт UTF-8
+      additionalProperties: false
+      type: object
+      required:
+      - request_id
+      - username
+      - send_time
+      - paragraphs_count
+      - paragraph_number
+      - segment_number
+      - total_segments
+      - payload
+      title: Segment
+      description: Одна часть комментария. Номер абзаца не превышает paragraphs_count; номер сегмента — total_segments.
+        payload ≤1000 байт UTF-8; maxLength=1000 символов не заменяет байтовую проверку.
+    StatusResponse:
+      properties:
+        status:
+          type: string
+          title: Status
+          description: accepted — задание принято; ok — пакет принят HTTP-обработчиком. HTTP-подтверждение сегмента
+            не доказывает его доставку.
+      additionalProperties: false
+      type: object
+      required:
+      - status
+      title: StatusResponse
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+          description: 'Путь к некорректному полю: body, имя поля либо индекс.'
+        msg:
+          type: string
+          title: Message
+          description: Текст сообщения валидатора.
+        type:
+          type: string
+          title: Error Type
+          description: Машинный код нарушения ограничения.
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    TransportHealth:
+      type: object
+      additionalProperties: false
+      required:
+      - status
+      - loss_rate
+      - interval_seconds
+      - idle_cycles
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+          description: Producer и consumer готовы.
+        loss_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Текущая вероятность потери сегмента.
+        interval_seconds:
+          type: number
+          exclusiveMinimum: 0
+          description: Интервал сборки, секунды.
+        idle_cycles:
+          type: integer
+          minimum: 1
+          maximum: 3
+          description: Число циклов без новых сегментов до ошибки.
+  securitySchemes:
+    InternalKey:
+      type: apiKey
+      in: header
+      name: X-Internal-Key
+      description: Общий межсервисный ключ INTERNAL_API_KEY из .env, не менее 16 символов. Для просмотра документации
+        ключ не требуется.
+servers:
+- url: /
+  description: 'Текущий сервер Swagger UI: поддерживает LAN-адрес и изменённый порт'
+- url: http://localhost:8080
+  description: Локальный запуск, стандартный порт
+- url: http://127.0.0.1:8080
+  description: Локальный адрес IPv4
+externalDocs:
+  description: Учебное задание по сетевым технологиям
+  url: https://github.com/iu5git/Networking
+tags:
+- name: Описание
+  description: Передача исходного описания агентному уровню.
+- name: Сегменты
+  description: Приём манифеста и частей комментария от агента.
+- name: Состояние
+  description: Проверка готовности зависимостей; авторизация не требуется.

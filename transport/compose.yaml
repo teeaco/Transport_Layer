@@ -1,0 +1,77 @@
+name: abzac-transport
+services:
+  kafka-volume-init:
+    image: apache/kafka:3.9.1
+    user: 0:0
+    entrypoint:
+    - /bin/sh
+    - -c
+    - chown -R 1000:1000 /var/lib/kafka-data
+    volumes:
+    - kafka-data:/var/lib/kafka-data
+  kafka:
+    image: apache/kafka:3.9.1
+    hostname: kafka
+    depends_on:
+      kafka-volume-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+      KAFKA_LOG_RETENTION_HOURS: 24
+    volumes:
+    - kafka-data:/tmp/kraft-combined-logs
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null
+        2>&1
+      interval: 10s
+      timeout: 10s
+      retries: 15
+    restart: unless-stopped
+  transport:
+    image: abzac-transport:1.0.0
+    build: .
+    ports:
+    - ${BIND_ADDRESS:-0.0.0.0}:${TRANSPORT_PORT:-8080}:8080
+    environment:
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      AGENT_URL: ${AGENT_URL:?Set AGENT_URL}
+      APPLICATION_URL: ${APPLICATION_URL:?Set APPLICATION_URL}
+      LOSS_RATE: ${LOSS_RATE:-0.05}
+      ASSEMBLY_INTERVAL: ${ASSEMBLY_INTERVAL:-2}
+      IDLE_CYCLES: ${IDLE_CYCLES:-3}
+      STATE_DB: /app/data/transport.sqlite
+    volumes:
+    - transport-data:/app/data
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    healthcheck:
+      test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=5)
+      interval: 10s
+      timeout: 7s
+      retries: 5
+      start_period: 20s
+volumes:
+  kafka-data: null
+  transport-data: null

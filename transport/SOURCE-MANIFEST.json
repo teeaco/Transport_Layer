@@ -1,0 +1,34 @@
+{
+  "transport/transport/main.py": {
+    "source": "transport/main.py",
+    "sha256": "cb63793c3a78c2c19bcd553240106f0dec8f49c204549a4783d7d8d705379dbe"
+  },
+  "transport/transport/__init__.py": {
+    "source": "transport/__init__.py",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "transport/transport/openapi.yaml": {
+    "source": "transport/openapi.yaml",
+    "sha256": "735b085f69f738bacaca6a3f49954547375f1c5f43db685f5253bc25e9c858ed"
+  },
+  "transport/transport/assembly.py": {
+    "source": "transport/assembly.py",
+    "sha256": "f69701d6e79b66236b1cb30d9b35b1777e6924897f0740f2a2802eb04b4f750d"
+  },
+  "transport/common/__init__.py": {
+    "source": "common/__init__.py",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "transport/common/http.py": {
+    "source": "common/http.py",
+    "sha256": "8680ea504000601cd68406e56557b63a29511d539ca4c38422ea9fbf14d44b50"
+  },
+  "transport/common/models.py": {
+    "source": "common/models.py",
+    "sha256": "f0cfbe4dda3480e88801e7c89f7ef777de82eca560a8339bad93dc80a1292ce6"
+  },
+  "transport/common/openapi.py": {
+    "source": "common/openapi.py",
+    "sha256": "b34acc21ed567cc656cf4f09ca06748d2c57182e131338f51e55d3ac10e54e54"
+  }
+}
